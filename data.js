@@ -141,6 +141,7 @@ const DEFAULT_SETTINGS = {
   bkash: '01887099973', nagad: '01887099973',
   sections: { hero: true, flashSale: true, combo: true, testimonials: true, bestSellers: true, newArrivals: true },
   hiddenCategories: ['men', 'kids', 'home', 'cosmetics', 'electronics', 'islamic', 'accessories', 'food', 'footwear', 'gifts', 'sports', 'baby'], /* main-category slugs hidden from storefront */
+  hiddenSubs: [], /* "main:sub" আকারে বন্ধ করা সাব-ক্যাটাগরি — অ্যাডমিন ক্যাটাগরি ট্যাব থেকে নিয়ন্ত্রিত */
   social: { facebook: 'https://www.facebook.com/profile.php?id=61596225310656', instagram: '', youtube: '' }, /* footer social icons */
   messenger: '61596225310656', /* Xavelle Facebook Page ID — m.me লিংকের জন্য */
   promoBar: { text: '', on: false }, /* উপরের প্রোমো বার */

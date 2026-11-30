@@ -216,10 +216,14 @@ function nextId() {
   return 'p' + (max + 1);
 }
 
+let prodGenderFilter = ''; /* '' = সব, 'men' = ছেলেদের, 'women' = মেয়েদের */
+let prodCatFilter = ''; /* '' = সব ক্যাটাগরি, 'main' বা 'main:sub' */
 function renderProducts() {
   const q = ($('#prodSearch').value || '').trim().toLowerCase();
   const rows = products.filter((p) =>
-    !q || (p.nameBn + ' ' + p.nameEn + ' ' + (p.sku || '')).toLowerCase().includes(q),
+    (!q || (p.nameBn + ' ' + p.nameEn + ' ' + (p.sku || '')).toLowerCase().includes(q)) &&
+    (!prodGenderFilter || p.main === prodGenderFilter) &&
+    (!prodCatFilter || (prodCatFilter.includes(':') ? (p.main + ':' + p.sub) === prodCatFilter : p.main === prodCatFilter)),
   );
   $('#prodTable tbody').innerHTML = rows.map((p) => {
     const img = (p.images && p.images[0]) || p.img || '';
@@ -521,6 +525,19 @@ async function saveProdForm() {
 
 function initProducts() {
   $('#prodSearch').addEventListener('input', renderProducts);
+  /* ছেলেদের/মেয়েদের + ক্যাটাগরি ফিল্টার */
+  $$('.prod-gender').forEach((b) => b.addEventListener('click', () => {
+    prodGenderFilter = b.dataset.gender || '';
+    $$('.prod-gender').forEach((x) => x.classList.toggle('on', x === b));
+    renderProducts();
+  }));
+  const pcf = $('#prodCatFilter');
+  if (pcf) {
+    pcf.innerHTML = '<option value="">সব ক্যাটাগরি</option>' + (typeof MAIN_CATEGORIES !== 'undefined' ? MAIN_CATEGORIES : []).map((m) =>
+      `<option value="${m.slug}">${esc(m.bn)} — সব</option>` + m.subs.map((s) => `<option value="${m.slug}:${s.slug}">${esc(m.bn)} › ${esc(s.bn)}</option>`).join(''),
+    ).join('');
+    pcf.addEventListener('change', () => { prodCatFilter = pcf.value; renderProducts(); });
+  }
   $('#addProdBtn').addEventListener('click', () => openProdForm(null));
   $('#prodCancel').addEventListener('click', () => { $('#prodForm').hidden = true; editingId = null; });
   $('#prodSave').addEventListener('click', saveProdForm);
@@ -551,15 +568,21 @@ function initProducts() {
 /* ================= CATEGORIES ================= */
 function renderCategories() {
   const hidden = (settings && settings.hiddenCategories) || [];
+  const hiddenSubs = (settings && settings.hiddenSubs) || [];
   const catImgs = (settings && settings.catImgs) || {};
   $('#catList').innerHTML = (typeof MAIN_CATEGORIES !== 'undefined' ? MAIN_CATEGORIES : []).map((m) => {
     const on = !hidden.includes(m.slug);
     const img = catImgs[m.slug] || m.img || '';
-    return `<div class="cat-row">
+    const subsHtml = m.subs.map((s) => {
+      const sOn = !hiddenSubs.includes(m.slug + ':' + s.slug);
+      return `<label class="sub-toggle"><span>${esc(s.bn)}</span><span class="switch switch-sm"><input type="checkbox" data-sub="${m.slug}:${s.slug}" ${sOn ? 'checked' : ''}><span class="slider"></span></span></label>`;
+    }).join('');
+    return `<div class="cat-block"><div class="cat-row">
       <img src="${esc(img)}" style="width:56px; height:40px; object-fit:cover; border-radius:6px" onerror="this.style.visibility='hidden'">
       <div style="flex:1"><b>${esc(m.bn)}</b><small>${m.subs.length}টি সাব-ক্যাটাগরি</small></div>
       <button type="button" class="btn btn-outline btn-sm" data-catimg="${m.slug}">ছবি বদলান</button>
-      <label class="switch"><input type="checkbox" data-cat="${m.slug}" ${on ? 'checked' : ''}><span class="slider"></span></label></div>`;
+      <label class="switch"><input type="checkbox" data-cat="${m.slug}" ${on ? 'checked' : ''}><span class="slider"></span></label></div>
+      <div class="cat-subs">${subsHtml}</div></div>`;
   }).join('');
   $$('#catList [data-catimg]').forEach((b) => b.onclick = () => {
     $('#catImgFile').dataset.slug = b.dataset.catimg;
@@ -591,8 +614,9 @@ async function bindCatImgUpload() {
 async function saveCategories() {
   if (!settings) { toast('সেটিংস লোড হয়নি — পেজ রিফ্রেশ করে আবার চেষ্টা করুন।'); return; }
   const hidden = $$('#catList input[data-cat]').filter((i) => !i.checked).map((i) => i.dataset.cat);
-  const r = await saveSettings({ ...(settings || {}), hiddenCategories: hidden, catImgs: (settings && settings.catImgs) || {} });
-  if (r.ok) { settings = { ...(settings || {}), hiddenCategories: hidden, catImgs: (settings && settings.catImgs) || {} }; toast('সেভ হয়েছে।'); }
+  const hiddenSubs = $$('#catList input[data-sub]').filter((i) => !i.checked).map((i) => i.dataset.sub);
+  const r = await saveSettings({ ...(settings || {}), hiddenCategories: hidden, hiddenSubs, catImgs: (settings && settings.catImgs) || {} });
+  if (r.ok) { settings = { ...(settings || {}), hiddenCategories: hidden, hiddenSubs, catImgs: (settings && settings.catImgs) || {} }; toast('সেভ হয়েছে।'); }
   else toast('সেভ ব্যর্থ: ' + (r.error || ''));
 }
 
@@ -688,11 +712,27 @@ async function loadOrders() {
   $('#ordersBadge').hidden = !pend;
   $('#ordersBadge').textContent = pend;
 }
+function orderDhakaDate(o) {
+  try {
+    let d = null;
+    const c = o && o.createdAt;
+    if (c) {
+      if (typeof c.toDate === 'function') d = c.toDate();
+      else if (typeof c.seconds === 'number') d = new Date(c.seconds * 1000);
+      else d = new Date(c);
+    }
+    if ((!d || isNaN(d)) && o && o.createdAtISO) d = new Date(o.createdAtISO);
+    if (!d || isNaN(d)) return '';
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(d);
+  } catch { return ''; }
+}
 function renderOrders() {
   const q = ($('#orderSearch').value || '').trim().toLowerCase();
   const st = $('#orderFilter').value;
+  const dv = ($('#orderDate') && $('#orderDate').value) || '';
   const list = orders.filter((o) =>
     (!st || o.stage === st) &&
+    (!dv || orderDhakaDate(o) === dv) &&
     (!q || ((o.name || '') + ' ' + (o.phone || '') + ' ' + (o.orderId || '')).toLowerCase().includes(q)),
   );
   $('#orderList').innerHTML = list.map(orderCard).join('') || '<p class="muted">কোনো অর্ডার পাওয়া যায়নি।</p>';
@@ -1358,6 +1398,10 @@ document.addEventListener('DOMContentLoaded', () => {
   initCoupons();
   $('#orderSearch').addEventListener('input', renderOrders);
   $('#orderFilter').addEventListener('change', renderOrders);
+  const odEl = $('#orderDate');
+  if (odEl) odEl.addEventListener('change', renderOrders);
+  const odaEl = $('#orderDateAll');
+  if (odaEl) odaEl.addEventListener('click', () => { if (odEl) odEl.value = ''; renderOrders(); });
   $('#settingsSave').addEventListener('click', saveSettingsForm);
   bindBannerAdd();
   $('#settingsInitBtn').addEventListener('click', async () => {

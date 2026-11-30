@@ -9,6 +9,14 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 let PRODUCTS = [...SEED_PRODUCTS];
 let SETTINGS = { ...DEFAULT_SETTINGS };
+/* সর্বশেষ live ডাটার ক্যাশ: প্রথম পেইন্টে পুরনো seed না দেখিয়ে শেষ live অবস্থাই দেখায় —
+   অ্যাডমিনে বদলানো ব্যানার/দাম/প্রোডাক্ট পরের ভিজিটে সঙ্গে সঙ্গে এটাই আসে */
+try {
+  const _cp = loadLS('xv_cache_products', null);
+  const _cs = loadLS('xv_cache_settings', null);
+  if (Array.isArray(_cp) && _cp.length) PRODUCTS = _cp;
+  if (_cs && typeof _cs === 'object') SETTINGS = { ...DEFAULT_SETTINGS, ..._cs };
+} catch { /* ক্যাশ না থাকলে seed-ই fallback */ }
 function fixSettings() {
   const w = (SETTINGS.whatsapp || '').replace(/[\s+]/g, '');
   if (/^01\d{9}$/.test(w)) SETTINGS.whatsapp = '88' + w; /* wa.me needs international format */
@@ -67,6 +75,7 @@ function discount(p) { if (!p.oldPrice || p.oldPrice <= p.price) return 0; retur
 function mainOf(slug) { return (typeof MAIN_CATEGORIES !== 'undefined' ? MAIN_CATEGORIES : []).find((m) => m.slug === slug) || { slug, bn: slug, en: slug, img: FALLBACK_IMG, subs: [] }; }
 function subOf(mainSlug, subSlug) { const m = mainOf(mainSlug); const s = m.subs.find((x) => x.slug === subSlug); return s ? { ...s, main: mainSlug } : { slug: subSlug, bn: subSlug, en: subSlug, main: mainSlug }; }
 function visibleMains() { const hidden = (SETTINGS.hiddenCategories || []); return MAIN_CATEGORIES.filter((m) => !hidden.includes(m.slug)); }
+function visibleSubs(m) { const hs = (SETTINGS.hiddenSubs || []); return (m.subs || []).filter((s) => !hs.includes(m.slug + ':' + s.slug)); }
 function catVisible(p) { const hidden = (SETTINGS.hiddenCategories || []); return !hidden.includes(p.main); }
 function prodMainLabel(p) { const m = mainOf(p.main); const s = subOf(p.main, p.sub); return (LANG === 'bn' ? m.bn : m.en) + ' › ' + (LANG === 'bn' ? s.bn : s.en); }
 function prodById(id) { return PRODUCTS.find((p) => p.id === id); }
@@ -442,7 +451,7 @@ async function init() {
   applyStaticI18n();
   applyStoryStrip();
   if (!isConfigured()) { $('#demoNote').textContent = t('demoNote'); $('#demoNote').style.display = 'block'; }
-  /* দ্রুত প্রথম রেন্ডার: seed ডাটা দিয়েই পেজ আগে দেখাও — Firestore এলে নিচে আপডেট হবে */
+  /* দ্রুত প্রথম রেন্ডার: ক্যাশ করা সর্বশেষ live ডাটা দিয়েই পেজ আগে দেখাও — Firestore এলে নিচে আপডেট হবে */
   renderPromoBar();
   renderFloatBtns();
   buildNav();
@@ -452,8 +461,8 @@ async function init() {
   startFlashTimer();
   try {
     const [remoteProducts, remoteSettings] = await Promise.all([fetchProducts(), fetchSettings()]);
-    if (remoteProducts) PRODUCTS = remoteProducts;
-    if (remoteSettings) { SETTINGS = { ...DEFAULT_SETTINGS, ...remoteSettings }; fixSettings(); applyStaticI18n(); applyStoryStrip(); renderPromoBar(); renderFloatBtns(); buildNav(); }
+    if (remoteProducts) { PRODUCTS = remoteProducts; saveLS('xv_cache_products', PRODUCTS); }
+    if (remoteSettings) { SETTINGS = { ...DEFAULT_SETTINGS, ...remoteSettings }; fixSettings(); saveLS('xv_cache_settings', SETTINGS); applyStaticI18n(); applyStoryStrip(); renderPromoBar(); renderFloatBtns(); buildNav(); }
     updateBadges();
     route();
   } catch { /* seed fallback */ }
@@ -463,7 +472,7 @@ async function init() {
     if (su && su.uid && isConfigured()) { await switchToAccountCart(su.uid); updateBadges(); if (location.hash === '#cart') route(); }
   } catch { /* guest cart-ই থাকে */ }
   /* Live stock — অন্য কেউ অর্ডার করলে সবার screen-এ size/badge update */
-  subscribeProducts((arr) => { PRODUCTS = arr; refreshStockUI(); });
+  subscribeProducts((arr) => { PRODUCTS = arr; saveLS('xv_cache_products', arr); refreshStockUI(); });
   const si = $('#searchInput');
   si.addEventListener('input', onSearchInput);
   si.addEventListener('keydown', (e) => { if (e.key === 'Enter') { location.hash = '#shop?q=' + encodeURIComponent(si.value.trim()); $('#suggestBox').classList.remove('open'); } });
@@ -498,7 +507,7 @@ function buildNav() {
   const items = visibleMains().map((m) => {
     const label = LANG === 'bn' ? m.bn : m.en;
     const active = cur === 'shop?main=' + m.slug || cur.startsWith('shop?main=' + m.slug + '&') ? 'active' : '';
-    const subs = m.subs.map((s) => `<a href="#shop?main=${m.slug}&sub=${s.slug}">${esc(LANG === 'bn' ? s.bn : s.en)}</a>`).join('');
+    const subs = visibleSubs(m).map((s) => `<a href="#shop?main=${m.slug}&sub=${s.slug}">${esc(LANG === 'bn' ? s.bn : s.en)}</a>`).join('');
     return `<div class="nav-item"><a href="#shop?main=${m.slug}" class="${active}">${esc(label)}</a><div class="mega"><div class="mega-head">${esc(label)}</div>${subs}</div></div>`;
   }).join('');
   $('#navCats').innerHTML = `<a href="#home" class="${homeCls}">${t('home')}</a><a href="#shop" class="${shopCls}">${t('shop')}</a><a href="#offers" class="${offersCls}">${t('offers')}</a>${items}`;
@@ -714,7 +723,7 @@ function viewHome() {
 
   <section class="section"><div class="section-head"><h2>${t('categories')}</h2><a href="#shop">${t('viewAll')} →</a></div>
   <div class="main-cat-grid">${mains.map((m) => {
-    const subNames = m.subs.slice(0, 3).map((s) => LANG === 'bn' ? s.bn : s.en).join(' • ');
+    const subNames = visibleSubs(m).slice(0, 3).map((s) => LANG === 'bn' ? s.bn : s.en).join(' • ');
     const cimg = ((SETTINGS.catImgs || {})[m.slug]) || m.img;
     return `<a class="main-cat-card" href="#shop?main=${m.slug}"><span class="mc-img"><img src="${esc(cimg)}" alt="${esc(LANG === 'bn' ? m.bn : m.en)}" onerror="this.src='${FALLBACK_IMG}'" loading="lazy"></span><span class="mc-name">${esc(LANG === 'bn' ? m.bn : m.en)}</span><span class="mc-subs">${esc(subNames)}</span></a>`;
   }).join('')}</div></section>
@@ -836,7 +845,7 @@ function viewShop(params) {
   const subLabel = (main && sub) ? (LANG === 'bn' ? subOf(main, sub).bn : subOf(main, sub).en) : '';
   const heading = main ? (sub ? `${mainLabel} › ${subLabel}` : mainLabel) : (q ? t('searchRes', { q }) : t('shop'));
   const mains = visibleMains();
-  const subs = main ? mainOf(main).subs : [];
+  const subs = main ? visibleSubs(mainOf(main)) : [];
   return `<section class="section"><div class="crumb"><a href="#home">${t('home')}</a> › <a href="#shop">${t('shop')}</a>${main ? ` › <a href="#shop?main=${main}">${esc(mainLabel)}</a>` : ''}${sub ? ` › <span>${esc(subLabel)}</span>` : ''}</div>
   <h2 style="color:var(--navy)">${esc(heading)}</h2>
   <div class="filters" style="margin-top:14px">

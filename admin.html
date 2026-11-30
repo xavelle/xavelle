@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>অ্যাডমিন প্যানেল — XAVELLE</title>
-<link rel="stylesheet" href="admin.css">
+<link rel="stylesheet" href="admin.css?v=20261201a">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
@@ -79,6 +79,14 @@
       <div class="row-between">
         <input id="prodSearch" class="search" placeholder="প্রোডাক্ট খুঁজুন (নাম / SKU)...">
         <button class="btn" id="addProdBtn">+ নতুন প্রোডাক্ট</button>
+      </div>
+      <div class="row-between" style="margin-top:10px">
+        <div style="display:flex; gap:6px; flex-wrap:wrap">
+          <button type="button" class="btn btn-outline btn-sm prod-gender on" data-gender="">সব</button>
+          <button type="button" class="btn btn-outline btn-sm prod-gender" data-gender="men">ছেলেদের</button>
+          <button type="button" class="btn btn-outline btn-sm prod-gender" data-gender="women">মেয়েদের</button>
+        </div>
+        <select id="prodCatFilter" class="search" style="max-width:280px"></select>
       </div>
       <div id="seedImportBox" class="setup-note" hidden>
         <b>Firestore-এ কোনো প্রোডাক্ট নেই</b>
@@ -166,6 +174,8 @@
           <option value="delivered">ডেলিভার্ড</option>
           <option value="cancelled">বাতিল</option>
         </select>
+        <input type="date" id="orderDate" class="search" style="max-width:190px" title="তারিখ অনুযায়ী অর্ডার">
+        <button type="button" class="btn btn-outline btn-sm" id="orderDateAll">সব তারিখ</button>
       </div>
       <div id="orderList" class="order-list"></div>
     </section>
@@ -401,9 +411,9 @@
 </div>
 
 <div class="toast" id="toast"></div>
-<script src="data.js?v=20261120a"></script>
+<script src="data.js?v=20261201a"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="admin-import.js?v=20261120a"></script>
-<script type="module" src="admin.js?v=20261120d"></script>
+<script type="module" src="admin.js?v=20261201a"></script>
 </body>
 </html>

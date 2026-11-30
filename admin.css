@@ -108,6 +108,13 @@ label.check input { width: auto; }
 /* ---------- categories / newsletter ---------- */
 .cat-list { display: grid; gap: 8px; margin-bottom: 14px; }
 .cat-row { display: flex; justify-content: space-between; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+.cat-block { display: grid; gap: 6px; }
+.cat-subs { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 2px 6px 4px; }
+.sub-toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--navy); cursor: pointer; }
+.switch-sm { width: 36px; height: 20px; flex: 0 0 36px; }
+.switch-sm .slider:before { width: 14px; height: 14px; }
+.switch-sm input:checked + .slider:before { transform: translateX(16px); }
+.prod-gender.on { background: var(--gold); border-color: var(--gold); color: #fff; }
 .cat-row b { color: var(--navy); }
 .cat-row small { color: var(--muted); display: block; font-weight: 400; }
 .switch { position: relative; width: 46px; height: 26px; flex: 0 0 46px; }

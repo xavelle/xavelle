@@ -236,7 +236,7 @@ window.__storyGate = (function(){
   }
 
   function apply(story, products, settings){
-    if (story.on === false){ showClosed(); return true; }
+    if (story.on === false){ location.replace('index.html'); return true; }
     var set = function(id, txt){ var el = document.getElementById(id); if (el && txt) el.textContent = txt; };
     set('cap1t', story.ch1t); set('cap1s', story.ch1s);
     set('cap2t', story.ch2t); set('cap2s', story.ch2s);
