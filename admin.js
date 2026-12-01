@@ -217,13 +217,15 @@ function nextId() {
 }
 
 let prodGenderFilter = ''; /* '' = সব, 'men' = ছেলেদের, 'women' = মেয়েদের */
-let prodCatFilter = ''; /* '' = সব ক্যাটাগরি, 'main' বা 'main:sub' */
+let prodMainFilter = ''; /* '' = সব মেইন ক্যাটাগরি */
+let prodSubFilter = ''; /* '' = ওই মেইনের সব সাব-ক্যাটাগরি */
 function renderProducts() {
   const q = ($('#prodSearch').value || '').trim().toLowerCase();
   const rows = products.filter((p) =>
     (!q || (p.nameBn + ' ' + p.nameEn + ' ' + (p.sku || '')).toLowerCase().includes(q)) &&
     (!prodGenderFilter || p.main === prodGenderFilter) &&
-    (!prodCatFilter || (prodCatFilter.includes(':') ? (p.main + ':' + p.sub) === prodCatFilter : p.main === prodCatFilter)),
+    (!prodMainFilter || p.main === prodMainFilter) &&
+    (!prodSubFilter || p.sub === prodSubFilter),
   );
   $('#prodTable tbody').innerHTML = rows.map((p) => {
     const img = (p.images && p.images[0]) || p.img || '';
@@ -531,12 +533,20 @@ function initProducts() {
     $$('.prod-gender').forEach((x) => x.classList.toggle('on', x === b));
     renderProducts();
   }));
-  const pcf = $('#prodCatFilter');
-  if (pcf) {
-    pcf.innerHTML = '<option value="">সব ক্যাটাগরি</option>' + (typeof MAIN_CATEGORIES !== 'undefined' ? MAIN_CATEGORIES : []).map((m) =>
-      `<option value="${m.slug}">${esc(m.bn)} — সব</option>` + m.subs.map((s) => `<option value="${m.slug}:${s.slug}">${esc(m.bn)} › ${esc(s.bn)}</option>`).join(''),
-    ).join('');
-    pcf.addEventListener('change', () => { prodCatFilter = pcf.value; renderProducts(); });
+  /* মেইন ও সাব-ক্যাটাগরি আলাদা দুই সিলেক্ট: আগে মেইন বাছলে তবেই ওই মেইনের সাবগুলো আসে */
+  const pmf = $('#prodMainFilter'), psf = $('#prodSubFilter');
+  if (pmf && psf) {
+    const mains = (typeof MAIN_CATEGORIES !== 'undefined' ? MAIN_CATEGORIES : []);
+    pmf.innerHTML = '<option value="">সব মেইন ক্যাটাগরি</option>' + mains.map((m) => `<option value="${m.slug}">${esc(m.bn)}</option>`).join('');
+    const fillSubs = () => {
+      const m = mains.find((x) => x.slug === pmf.value);
+      psf.innerHTML = '<option value="">সব সাব-ক্যাটাগরি</option>' + (m ? m.subs.map((s) => `<option value="${s.slug}">${esc(s.bn)}</option>`).join('') : '');
+      psf.disabled = !m;
+      prodSubFilter = '';
+    };
+    fillSubs();
+    pmf.addEventListener('change', () => { prodMainFilter = pmf.value; fillSubs(); renderProducts(); });
+    psf.addEventListener('change', () => { prodSubFilter = psf.value; renderProducts(); });
   }
   $('#addProdBtn').addEventListener('click', () => openProdForm(null));
   $('#prodCancel').addEventListener('click', () => { $('#prodForm').hidden = true; editingId = null; });
@@ -1025,8 +1035,41 @@ function renderSettings() {
   const soc = settings.social || {};
   v('#sfFb', soc.facebook); v('#sfIg', soc.instagram); v('#sfYt', soc.youtube);
   v('#sfImgbb', settings.imgbbKey);
+  const logoSrc = (settings.logo || '').trim() || 'logo.jpg?v=20261018c';
+  const lp = $('#sfLogoPreview'); if (lp) lp.src = logoSrc;
+  $$('.site-logo-img').forEach((im) => { im.src = logoSrc; });
   renderBanners();
   renderStorySettings();
+}
+
+/* ---------- ওয়েবসাইট লোগো ---------- */
+async function logoDataUrl(file) {
+  const bmp = await createImageBitmap(file);
+  const max = 240;
+  const sc = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(bmp.width * sc)); cv.height = Math.max(1, Math.round(bmp.height * sc));
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  return cv.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.88);
+}
+function bindLogoUpload() {
+  const btn = $('#sfLogoBtn'), file = $('#sfLogoFile'), clr = $('#sfLogoClear');
+  if (!btn || !file) return;
+  btn.onclick = () => file.click();
+  if (clr) clr.onclick = () => { settings = { ...(settings || {}), logo: '' }; renderSettings(); toast('ডিফল্ট লোগো সেট হয়েছে — "সেভ করুন" চাপুন।'); };
+  file.onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    toast('লোগো আপলোড হচ্ছে...');
+    try {
+      let url = null;
+      const key = (settings && settings.imgbbKey) || '';
+      if (key) { try { url = await uploadBannerImage(f, key); } catch { url = null; } }
+      if (!url) url = await logoDataUrl(f);
+      if (url) { settings = { ...(settings || {}), logo: url }; renderSettings(); toast('লোগো বদলেছে — নিচের "সেভ করুন" চাপুন।'); }
+      else toast('আপলোড ব্যর্থ।');
+    } catch { toast('আপলোড ব্যর্থ।'); }
+  };
 }
 
 /* ---------- story page controls ---------- */
@@ -1134,6 +1177,7 @@ async function saveSettingsForm() {
       youtube: $('#sfYt').value.trim(),
     },
     imgbbKey: $('#sfImgbb').value.trim(),
+    logo: (settings && settings.logo) || '',
     heroBanners: (settings && settings.heroBanners) || [],
     story: {
       on: $('#sfStoryOn').checked,
@@ -1404,6 +1448,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (odaEl) odaEl.addEventListener('click', () => { if (odEl) odEl.value = ''; renderOrders(); });
   $('#settingsSave').addEventListener('click', saveSettingsForm);
   bindBannerAdd();
+  bindLogoUpload();
   $('#settingsInitBtn').addEventListener('click', async () => {
     const base = typeof DEFAULT_SETTINGS !== 'undefined' ? { ...DEFAULT_SETTINGS } : {};
     const r = await saveSettings({ ...base, bkashLabel: 'personal', nagadLabel: 'personal' });

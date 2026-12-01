@@ -27,6 +27,14 @@ function applyStoryStrip() {
   const el = document.getElementById('storyStrip');
   if (el) el.style.display = (SETTINGS.story && SETTINGS.story.on === false) ? 'none' : 'block';
 }
+/* অ্যাডমিন সেটিংসে লোগো বদলালে হেডারের লোগো + favicon-এ সেটাই দেখায়; না থাকলে ডিফল্ট logo.jpg */
+function applyLogo() {
+  const src = (SETTINGS.logo || '').trim() || 'logo.jpg?v=20261018c';
+  const img = document.querySelector('.logo img');
+  if (img && img.getAttribute('src') !== src) img.src = src;
+  const fav = document.querySelector('link[rel="icon"]');
+  if (fav && fav.getAttribute('href') !== src) fav.setAttribute('href', src);
+}
 let LANG = localStorage.getItem('aura_lang') || 'bn';
 let cart = loadLS('aura_cart', []);
 let wish = loadLS('aura_wish', []);
@@ -450,6 +458,7 @@ const t = (k, vars) => { let s = (I18N[k] && I18N[k][LANG]) || k; if (vars) for 
 async function init() {
   applyStaticI18n();
   applyStoryStrip();
+  applyLogo();
   if (!isConfigured()) { $('#demoNote').textContent = t('demoNote'); $('#demoNote').style.display = 'block'; }
   /* দ্রুত প্রথম রেন্ডার: ক্যাশ করা সর্বশেষ live ডাটা দিয়েই পেজ আগে দেখাও — Firestore এলে নিচে আপডেট হবে */
   renderPromoBar();
@@ -462,7 +471,7 @@ async function init() {
   try {
     const [remoteProducts, remoteSettings] = await Promise.all([fetchProducts(), fetchSettings()]);
     if (remoteProducts) { PRODUCTS = remoteProducts; saveLS('xv_cache_products', PRODUCTS); }
-    if (remoteSettings) { SETTINGS = { ...DEFAULT_SETTINGS, ...remoteSettings }; fixSettings(); saveLS('xv_cache_settings', SETTINGS); applyStaticI18n(); applyStoryStrip(); renderPromoBar(); renderFloatBtns(); buildNav(); }
+    if (remoteSettings) { SETTINGS = { ...DEFAULT_SETTINGS, ...remoteSettings }; fixSettings(); saveLS('xv_cache_settings', SETTINGS); applyStaticI18n(); applyStoryStrip(); applyLogo(); renderPromoBar(); renderFloatBtns(); buildNav(); }
     updateBadges();
     route();
   } catch { /* seed fallback */ }

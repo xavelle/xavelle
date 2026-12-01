@@ -133,6 +133,7 @@ const STAGES = [
 
 const DEFAULT_SETTINGS = {
   shopName: 'XAVELLE',
+  logo: '', /* অ্যাডমিন সেটিংস থেকে বদলানো লোগোর URL/data — খালি থাকলে ডিফল্ট logo.jpg */
   phone: '01887099973',
   whatsapp: '8801887099973',
   email: 'care@xavelle.com.bd',
