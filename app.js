@@ -1,7 +1,7 @@
 /* XAVELLE — Phase 1: customer website (no admin panel).
    Hash router SPA. Cart + wishlist in localStorage. Orders → Firestore
    (or localStorage demo mode). All renders escape user-entered text. */
-import { isConfigured, fetchProducts, fetchSettings, saveOrder, fetchOrder, fetchReviews, submitReview, fetchCombos, sizeQty, totalStock, isOutOfStock, subscribeProducts, decrementStock } from './firebase.js?v=20261120b';
+import { isConfigured, fetchProducts, fetchSettings, saveOrder, fetchOrder, fetchReviews, submitReview, fetchCombos, sizeQty, totalStock, isOutOfStock, subscribeProducts, decrementStock, saveIncompleteOrder } from './firebase.js?v=20261223a';
 import * as fb from './firebase.js?v=20261120b'; /* namespace: optional auth fns (signIn/signUp/resetPassword/fetchUserOrders) may not exist yet */
 
 /* ---------------- state ---------------- */
@@ -606,13 +606,38 @@ function updateBadges() {
 }
 
 /* ---------------- search ---------------- */
+/* Banglish স্মার্ট সার্চ: ইংরেজি হরফে লিখলেও বাংলা নামের প্রোডাক্ট আসবে */
+const BANGLISH = {
+  kurti:['কুর্তি','kurti'], kurtee:['কুর্তি'], jamdani:['জামদানি','jamdani'], saree:['শাড়ি','saree','sari'], sari:['শাড়ি','saree'],
+  hijab:['হিজাব','hijab'], hejab:['হিজাব'], three:['থ্রি','three'], piece:['পিস','piece'], threepiece:['থ্রি-পিস','three piece'],
+  dress:['ড্রেস','dress','পোশাক'], gown:['গাউন','gown'], heel:['হিল','heel'], shoe:['জুতা','shoe'], juta:['জুতা'],
+  block:['ব্লক','block'], cotton:['কটন','cotton','সুতি'], silk:['সিল্ক','silk'], muslin:['মসলিন','muslin'],
+  salwar:['সালোয়ার','salwar'], kameez:['কামিজ','kameez'], kamiz:['কামিজ'], orna:['ওড়না','orna'], dupatta:['ওড়না','dupatta'],
+  abaya:['আবায়া','abaya','বোরকা'], borka:['বোরকা','abaya'], burqa:['বোরকা'], niqab:['নিকাব','niqab'],
+  pant:['প্যান্ট','pant'], palazzo:['পালাজো','palazzo'], skirt:['স্কার্ট','skirt'], top:['টপ','top'],
+  blouse:['ব্লাউজ','blouse'], petticoat:['পেটিকোট'], lehenga:['লেহেঙ্গা','lehenga'], sharara:['শারারা'],
+  meye:['মেয়ে','মেয়েদের'], mohila:['মহিলা','মেয়েদের'], ladies:['মেয়েদের','ladies'], women:['মেয়েদের','women'],
+  lal:['লাল','red'], nil:['নীল','blue'], sobuj:['সবুজ','green'], kalo:['কালো','black'], sada:['সাদা','white'],
+  holud:['হলুদ','yellow'], golapi:['গোলাপি','pink'], beguni:['বেগুনি','purple'], merun:['মেরুন','maroon'],
+  sonali:['সোনালি','golden'], komola:['কমলা','orange'], akashi:['আকাশি'],
+};
+function searchHay(p){ return (p.nameEn+' '+p.nameBn+' '+(p.sku||'')+' '+prodMainLabel(p)+' '+(p.descBn||'')+' '+(p.descEn||'')).toLowerCase(); }
+function searchMatch(p,q){
+  const hay=searchHay(p); const query=String(q||'').trim().toLowerCase(); if(!query) return true;
+  if(hay.includes(query)) return true;
+  return query.split(/\s+/).every(tok=>{
+    if(hay.includes(tok)) return true;
+    const syn=BANGLISH[tok]||BANGLISH[tok.replace(/-/g,'')]||[];
+    return syn.some(s=>hay.includes(s.toLowerCase()));
+  });
+}
 function onSearchInput(e) {
   const q = e.target.value.trim().toLowerCase();
   const box = $('#suggestBox');
   if (q.length < 2) { box.classList.remove('open'); return; }
   /* exact SKU match ranks first */
   const exactSku = PRODUCTS.find((p) => p.visible !== false && (p.sku || '').toLowerCase() === q);
-  const hits = PRODUCTS.filter((p) => p.visible !== false && catVisible(p) && p !== exactSku && (p.nameEn + ' ' + p.nameBn + ' ' + (p.sku || '') + ' ' + prodMainLabel(p)).toLowerCase().includes(q)).slice(0, 6);
+  const hits = PRODUCTS.filter((p) => p.visible !== false && catVisible(p) && p !== exactSku && searchMatch(p, q)).slice(0, 6);
   const ordered = exactSku ? [exactSku, ...hits].slice(0, 6) : hits;
   if (!ordered.length) { box.classList.remove('open'); return; }
   box.innerHTML = ordered.map((p) => `<a href="#product/${p.id}"><img loading="lazy" src="${esc(p.img)}" onerror="this.src='${FALLBACK_IMG}'" alt=""><span>${esc(LANG === 'bn' ? p.nameBn : p.nameEn)}${p.sku ? `<small class="s-sku">${esc(p.sku)}</small>` : ''}</span><span class="s-price">${fmt(p.price)}</span></a>`).join('');
@@ -837,7 +862,7 @@ function viewShop(params) {
   if (q) {
     /* exact SKU match jumps to the front */
     const exactSku = list.find((p) => (p.sku || '').toLowerCase() === q);
-    list = list.filter((p) => (p.nameEn + ' ' + p.nameBn + ' ' + (p.sku || '') + ' ' + prodMainLabel(p)).toLowerCase().includes(q));
+    list = list.filter((p) => searchMatch(p, q));
     if (exactSku && list.includes(exactSku)) list = [exactSku, ...list.filter((p) => p !== exactSku)];
   }
   const isSkuQuery = /^[a-z]\d+$/i.test(q);
@@ -1165,7 +1190,7 @@ function viewCheckout() {
   <form id="coForm" class="cart-layout" style="margin-top:16px" novalidate><div>
     <div class="card"><h3>${t('billing')}</h3>
       <div class="field"><label>${t('fName')}</label><input id="coName" required placeholder="${t('fNamePh')}"></div>
-      <div class="field"><label>${t('fPhone')}</label><input id="coPhone" required placeholder="01XXXXXXXXX" inputmode="numeric"><div class="hint">${t('fPhoneHint')}</div></div>
+      <div class="field"><label>${t('fPhone')}</label><input id="coPhone" required placeholder="01XXXXXXXXX" inputmode="numeric"><div class="hint">${t('fPhoneHint')} ${LANG==='bn'?'অর্ডার শেষ না হলেও যোগাযোগের জন্য নম্বরটি সংরক্ষিত হতে পারে।':'If checkout is not completed, your number may be saved so we can contact you.'}</div></div>
       <div class="field"><label>${t('fDistrict')}</label><select id="coDistrict" required><option value="">${t('fDistrictPh')}</option>${DISTRICTS.map((d) => `<option>${esc(d)}</option>`).join('')}</select><div class="hint" id="coDelTime"></div></div>
       <div class="field"><label>${t('fAddr')}</label><textarea id="coAddress" required rows="2" placeholder="${t('fAddrPh')}"></textarea></div>
       <div class="field"><label>${t('fEmail')}</label><input id="coEmail" type="email" placeholder="you@example.com"></div>
@@ -1218,6 +1243,46 @@ function viewCheckout() {
     <p style="font-size:13px; color:var(--muted); margin-top:10px">${t('coNote')}</p>
     <button class="btn btn-block" type="submit" style="margin-top:12px">${t('confirmOrder')} <span id="coTotalBtn">${fmt(sub)}</span></button>
   </div></form></section>`;
+}
+
+/* নতুন অর্ডারে Telegram অ্যালার্ট (admin settings-এ token/chat বসালে চালু) */
+async function sendTelegramAlert(order){
+  try{
+    const tg=(SETTINGS&&SETTINGS.telegram)||{};
+    if(!tg.on||!tg.token||!tg.chatId) return;
+    const lines=['🛍️ XAVELLE নতুন অর্ডার '+order.orderId,
+      'নাম: '+order.name,'ফোন: '+order.phone,'জেলা: '+order.district,
+      ...(order.items||[]).map(i=>'• '+i.name+' × '+i.qty+(i.size?' ('+i.size+')':'')),
+      'মোট: ৳'+order.total+' ('+String(order.pay||'cod').toUpperCase()+')'];
+    await fetch('https://api.telegram.org/bot'+tg.token+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:tg.chatId,text:lines.join('\n')})});
+  }catch(e){ console.warn('[XAVELLE] telegram alert failed:',e); }
+}
+/* ইনকমপ্লিট অর্ডার ধরা: নাম+সঠিক ফোন লিখে অর্ডার শেষ না করলে admin-এ তালিকা যাবে */
+let _incTimer=null;
+function captureIncomplete(){
+  clearTimeout(_incTimer);
+  _incTimer=setTimeout(async()=>{
+    try{
+      if(!cart.length||!isConfigured()) return;
+      const name=($('#coName')||{}).value?.trim()||'';
+      const phone=($('#coPhone')||{}).value?.trim()||'';
+      if(!name||!validPhone(phone)) return;
+      const total=cartTotal();
+      const key='xv_inc_'+phone+'_'+total;
+      if(sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key,'1');
+      await saveIncompleteOrder({
+        orderId:'INC-'+Math.floor(100000+Math.random()*900000), name, phone,
+        district:($('#coDistrict')||{}).value||'(জেলা দেওয়া হয়নি)',
+        address:($('#coAddress')||{}).value?.trim()||'(ঠিকানা দেওয়া হয়নি)',
+        email:($('#coEmail')||{}).value?.trim()||'', whats:($('#coWhats')||{}).value?.trim()||'',
+        note:'__INCOMPLETE__', pay:'cod', trxId:'', senderNumber:'', uid:'', userEmail:'',
+        items:cart.map(i=>i.combo?{id:i.id,comboId:i.combo.id,qty:i.qty,size:'',price:i.combo.price||0,name:i.combo.nameEn||i.combo.nameBn||i.id}:{id:i.id,qty:i.qty,size:i.size,price:prodById(i.id)?.price||0,name:prodById(i.id)?.nameEn||i.id}),
+        subtotal:total,discount:0,coupon:null,delivery:0,total,stage:'pending',paid:false,courier:'',trackingNumber:'',dispatchDate:'',
+        createdAt:new Date().toISOString(),
+      });
+    }catch(e){ console.warn('[XAVELLE] incomplete capture skipped:',e); }
+  },4000);
 }
 
 async function placeOrder(e) {
@@ -1309,6 +1374,7 @@ async function placeOrder(e) {
         if (ouid && fb && typeof fb.appendMyOrder === 'function') await fb.appendMyOrder(ouid, remoteId);
       } catch (e) { console.warn('[XAVELLE] appendMyOrder skipped:', e); }
     }
+    sendTelegramAlert(order);
     cart = [];
     persistCart();
     updateBadges();
@@ -1678,6 +1744,7 @@ bindDynamic = function () {
   const co = $('#coForm');
   if (co) {
     co.addEventListener('submit', placeOrder);
+    co.addEventListener('input', captureIncomplete);
     $$('input[name="pay"]').forEach((r) => r.addEventListener('change', () => {
       $$('.pay-card').forEach((o) => {
         const checked = o.querySelector('input').checked;

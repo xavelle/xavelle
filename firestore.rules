@@ -201,6 +201,17 @@ service cloud.firestore {
         && request.resource.data.usedCount == resource.data.get('usedCount', 0) + 1;
     }
 
+
+    /* ভবিষ্যতের জন্য: ইনকমপ্লিট অর্ডার ও খরচের আলাদা collection
+       (বর্তমানে অ্যাপ orders/settings/staff ডক ব্যবহার করে, তাই rules publish ছাড়াও চলে) */
+    match /incompleteOrders/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['name','phone','items','total','createdAt']);
+      allow read, update, delete: if hasTab('orders');
+    }
+    match /expenses/{id} {
+      allow read, create, update, delete: if isOwner();
+    }
+
     match /users/{uid} {
       allow read, write: if isOwnerUid(uid);
     }

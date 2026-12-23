@@ -15,7 +15,8 @@ import {
   fetchMyRole, fetchStaffList, saveStaff, removeStaff,
   createStaffAccount, uploadProductImage, deleteProductImage,
   sizeQty, totalStock, tabsForRole, orderFullForRole, OWNER_UID,
-} from './firebase.js?v=20261120b';
+  fetchOwnerPrivate, saveOwnerPrivate, updateOrderFields, updateOrderMirror, restoreStock, decrementStock,
+} from './firebase.js?v=20261223a';
 
 /* data.js (classic script) globals: MAIN_CATEGORIES, SEED_PRODUCTS, DEFAULT_SETTINGS */
 /* admin-import.js (classic script) global: window.AuraImport */
@@ -45,7 +46,8 @@ let products = [];   /* Firestore products cache */
 let settings = null; /* Firestore settings cache */
 let orders = [];
 let editingId = null;
-let myRole = 'none'; /* owner | manager | assistant | none */
+let myRole = 'none';
+let ownerPrivate = { costPrices: {}, expenses: [] }; /* কেনা দাম+খরচ (মালিকের প্রাইভেট ডেটা) */ /* owner | manager | assistant | none */
 
 /* Tabs from staff doc (owner = all). Suspended → none. */
 const ALL_TABS = ['dashboard', 'products', 'categories', 'orders', 'reviews', 'combos', 'coupons', 'newsletter', 'import', 'staff', 'settings'];
@@ -151,12 +153,77 @@ async function loadAll() {
   /* settings শুধু owner-এর জন্য লোড হলে categories-tab-ওয়ালা staff settings=null পেত —
      categories সেভে hiddenCategories/catImgs মুছে যাওয়ার ঝুঁকি ছিল */
   if (myRole === 'owner' || can('categories') || can('settings')) { await loadSettings(); }
+  if (myRole === 'owner') { const pv = await fetchOwnerPrivate(); if (pv) ownerPrivate = { costPrices: pv.costPrices || {}, expenses: pv.expenses || [] }; renderDashboard(); }
 }
 
 /* ================= DASHBOARD ================= */
+const isIncomplete = (o) => o && o.note === '__INCOMPLETE__';
+const realOrders = () => orders.filter((o) => !isIncomplete(o));
+function orderProfit(o) {
+  let cost = 0, known = true;
+  for (const i of o.items || []) {
+    const c = ownerPrivate.costPrices[i.comboId || i.id];
+    if (c === undefined || c === null || c === '') { known = false; continue; }
+    cost += Number(c) * (Number(i.qty) || 0);
+  }
+  if (!known && !(o.items || []).length) known = false;
+  const sales = (Number(o.subtotal) || 0) - (Number(o.discount) || 0);
+  return { profit: sales - cost, cost, known };
+}
+function phoneHistory(o) {
+  const ph = String(o.phone || '').replace(/[\s-]/g, '').replace(/^\+?88/, '');
+  const mine = realOrders().filter((x) => String(x.phone || '').replace(/[\s-]/g, '').replace(/^\+?88/, '') === ph);
+  const delivered = mine.filter((x) => x.stage === 'delivered').length;
+  const cancelled = mine.filter((x) => x.stage === 'cancelled').length;
+  const done = delivered + cancelled;
+  return { total: mine.length, delivered, cancelled, rate: done ? Math.round(delivered / done * 100) : null };
+}
+async function savePrivate() {
+  const r = await saveOwnerPrivate(ownerPrivate);
+  if (!r.ok) toast('সেভ ব্যর্থ: ' + (r.error || ''));
+  return r.ok;
+}
+function renderAccounts() {
+  const box = $('#accountsBox'); if (!box) return;
+  if (myRole !== 'owner') { box.innerHTML = ''; return; }
+  const valid = realOrders().filter((o) => o.stage !== 'cancelled');
+  const sales = valid.reduce((s, o) => s + (Number(o.subtotal) || 0) - (Number(o.discount) || 0), 0);
+  let cost = 0, unknown = 0;
+  valid.forEach((o) => { const p = orderProfit(o); cost += p.cost; if (!p.known) unknown++; });
+  const exp = (ownerPrivate.expenses || []).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const net = sales - cost - exp;
+  box.innerHTML = `<div class="card" style="margin:14px 0">
+    <h3>💰 লাভ-লস ও খরচের হিসাব</h3>
+    <div class="stat-grid">
+      <div class="stat"><b>${fmt(sales)}</b><span>মোট বিক্রি (ডেলিভারি বাদে)</span></div>
+      <div class="stat"><b>${fmt(cost)}</b><span>কেনা দাম</span></div>
+      <div class="stat"><b>${fmt(exp)}</b><span>অন্য খরচ</span></div>
+      <div class="stat"><b style="color:${net >= 0 ? '#16a34a' : '#dc2626'}">${fmt(net)}</b><span>আসল লাভ</span></div>
+    </div>
+    ${unknown ? `<p class="muted small">⚠️ ${unknown}টি অর্ডারের কেনা দাম বসানো নেই — প্রোডাক্ট এডিটে "কেনা দাম" বসালে হিসাব ঠিক হবে।</p>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <input id="expTitle" placeholder="খরচের নাম (যেমন: প্যাকেজিং)" style="flex:2;min-width:160px">
+      <input id="expAmount" type="number" min="0" placeholder="টাকা" style="flex:1;min-width:100px">
+      <button type="button" class="btn btn-sm" id="expAdd">+ খরচ যোগ</button>
+    </div>
+    <div style="margin-top:8px">${(ownerPrivate.expenses || []).slice().reverse().map((e) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)"><span>${esc(e.title)} <span class="muted small">${esc(e.date || '')}</span></span><span><b>${fmt(e.amount)}</b> <button type="button" class="btn btn-outline btn-sm" data-expdel="${esc(e.id)}">✕</button></span></div>`).join('') || '<p class="muted small">কোনো খরচ যোগ করা হয়নি।</p>'}</div>
+  </div>`;
+  const add = $('#expAdd');
+  if (add) add.onclick = async () => {
+    const title = $('#expTitle').value.trim(), amount = Number($('#expAmount').value) || 0;
+    if (!title || !(amount > 0)) { toast('খরচের নাম ও টাকা দিন।'); return; }
+    ownerPrivate.expenses = [...(ownerPrivate.expenses || []), { id: 'e' + Date.now(), title, amount, date: new Date().toLocaleDateString('en-GB') }];
+    if (await savePrivate()) { toast('খরচ যোগ হয়েছে।'); renderAccounts(); }
+  };
+  $$('#accountsBox [data-expdel]').forEach((b) => b.onclick = async () => {
+    ownerPrivate.expenses = (ownerPrivate.expenses || []).filter((e) => e.id !== b.dataset.expdel);
+    if (await savePrivate()) renderAccounts();
+  });
+}
+
 function renderDashboard() {
   const today = new Date().toDateString();
-  const valid = orders.filter((o) => o.stage !== 'cancelled');
+  const valid = realOrders().filter((o) => o.stage !== 'cancelled');
   const todayOrders = valid.filter((o) => {
     try {
       const d = o.createdAt && typeof o.createdAt.toDate === 'function' ? o.createdAt.toDate() : new Date(o.createdAt);
@@ -166,11 +233,12 @@ function renderDashboard() {
   const revenue = valid.reduce((s, o) => s + Number(o.total || 0), 0);
   $('#statGrid').innerHTML = `
     <div class="stat"><b>${todayOrders.length}</b><span>আজকের অর্ডার</span></div>
-    <div class="stat"><b>${orders.length}</b><span>মোট অর্ডার</span></div>
+    <div class="stat"><b>${realOrders().length}</b><span>মোট অর্ডার</span></div>
     <div class="stat"><b>${fmt(revenue)}</b><span>মোট রেভিনিউ</span></div>
     <div class="stat"><b>${products.length}</b><span>প্রোডাক্ট</span></div>`;
-  $('#recentOrders').innerHTML = orders.slice(0, 5).map(orderCard).join('') || '<p class="muted">এখনো কোনো অর্ডার নেই।</p>';
+  $('#recentOrders').innerHTML = realOrders().slice(0, 5).map(orderCard).join('') || '<p class="muted">এখনো কোনো অর্ডার নেই।</p>';
   bindOrderCards($('#recentOrders'));
+  renderAccounts();
 }
 
 /* ================= PRODUCTS ================= */
@@ -311,6 +379,7 @@ function openProdForm(id) {
   $('#pfMain').innerHTML = mainOptions(p ? p.main : '');
   $('#pfSub').innerHTML = subOptions(p ? p.main : $('#pfMain').value, p ? p.sub : '');
   $('#pfPrice').value = p ? (p.price ?? '') : '';
+  const pfCost = $('#pfCost'); if (pfCost) pfCost.value = p && ownerPrivate.costPrices[p.id] !== undefined ? ownerPrivate.costPrices[p.id] : '';
   $('#pfOldPrice').value = p && p.oldPrice > p.price ? p.oldPrice : '';
   $('#pfPct').value = p ? pctOf(p.price || 0, p.oldPrice || 0) : '';
   $$('#pfTags input').forEach((cb) => { cb.checked = p ? pTags(p).includes(cb.value) : false; });
@@ -516,6 +585,12 @@ async function saveProdForm() {
   const r = await saveProduct(p);
   $('#prodSave').disabled = false;
   if (r.ok) {
+    const costVal = $('#pfCost') ? $('#pfCost').value.trim() : '';
+    if (myRole === 'owner') {
+      if (costVal === '') delete ownerPrivate.costPrices[p.id];
+      else ownerPrivate.costPrices[p.id] = Number(costVal) || 0;
+      await savePrivate();
+    }
     toast('সেভ হয়েছে।');
     $('#prodForm').hidden = true;
     editingId = null;
@@ -632,7 +707,7 @@ async function saveCategories() {
 
 /* ================= ORDERS ================= */
 function orderCard(o) {
-  const items = (o.items || []).map((i) => `${esc(i.name || i.id)} × ${Number(i.qty) || 0}${i.size ? ' (' + esc(i.size) + ')' : ''} — ${fmt(Number(i.price) * Number(i.qty))}`).join('<br>');
+  const items = (o.items || []).map((i) => `${esc(i.name || i.id)} × ${Number(i.qty) || 0}${i.size ? ' (' + esc(i.size) + ')' : ''} — ${fmt((Number(i.price) || 0) * (Number(i.qty) || 0))}`).join('<br>');
   const pay = PAY_BN[(o.pay || '').toLowerCase()] || esc(o.pay || '');
   return `<div class="order-card compact" data-oid="${esc(o.id)}">
     <div class="order-head compact-head">
@@ -654,7 +729,15 @@ function orderCard(o) {
         <span>${fmtDate(o.createdAt)}</span>
       </div>
       <div class="order-items">${items}</div>
-      <div class="order-foot"><span class="muted">ডেলিভারি ${fmt(o.delivery)}</span></div>
+      ${myRole === 'owner' ? (() => { const pr = orderProfit(o); return `<div class="order-foot"><span>লাভ: <b style="color:${pr.profit >= 0 ? '#16a34a' : '#dc2626'}">${fmt(pr.profit)}</b>${pr.known ? '' : ' <span class="muted small">(কেনা দাম বসানো নেই)</span>'}</span></div>`; })() : ''}
+      ${(() => { const h = phoneHistory(o); const risk = h.rate === null ? '' : h.rate >= 80 ? '✅ নিরাপদ' : h.rate >= 50 ? '⚠️ মাঝারি ঝুঁকি' : '🚨 ঝুঁকিপূর্ণ — আগে কল করে কনফার্ম করুন'; return `<div class="order-foot"><span>কাস্টমার হিস্ট্রি: মোট অর্ডার ${h.total} · ডেলিভার্ড ${h.delivered} · বাতিল ${h.cancelled} · সাকসেস ${h.rate === null ? '—' : h.rate + '%'} ${risk}</span></div>`; })()}
+      <div class="order-foot" style="display:flex;gap:8px;flex-wrap:wrap">
+        <span class="muted">ডেলিভারি ${fmt(o.delivery)}</span>
+        <button type="button" class="btn btn-outline btn-sm" data-oedit="${esc(o.id)}">✏️ অর্ডার এডিট</button>
+        <button type="button" class="btn btn-outline btn-sm" data-oinvoice="${esc(o.id)}">🧾 ইনভয়েস প্রিন্ট</button>
+        <button type="button" class="btn btn-outline btn-sm" data-olabel="${esc(o.id)}">🏷️ কুরিয়ার লেবেল</button>
+      </div>
+      <div class="order-edit-box" hidden></div>
     </div>
   </div>`;
 }
@@ -711,6 +794,75 @@ function bindOrderCards(root) {
       toast(cb.checked ? 'পেমেন্ট ভেরিফাইড ✓' : 'পেমেন্ট পেন্ডিং করা হয়েছে।');
     } else { cb.checked = !cb.checked; toast('আপডেট ব্যর্থ: ' + (r.error || '')); }
   }));
+  $$('[data-oinvoice]', root).forEach((b) => b.onclick = () => printOrderDoc(orders.find((x) => x.id === b.dataset.oinvoice), false));
+  $$('[data-olabel]', root).forEach((b) => b.onclick = () => printOrderDoc(orders.find((x) => x.id === b.dataset.olabel), true));
+  $$('[data-oedit]', root).forEach((b) => b.onclick = () => openOrderEdit(b));
+}
+
+function printOrderDoc(o, label) {
+  if (!o) return;
+  const w = window.open('', '_blank');
+  if (!w) { toast('পপআপ বন্ধ আছে — ব্রাউজারে পপআপ অনুমতি দিন।'); return; }
+  const items = (o.items || []).map((i) => `<tr><td>${esc(i.name || i.id)}${i.size ? ' (' + esc(i.size) + ')' : ''}</td><td>${Number(i.qty) || 0}</td><td>${fmt(i.price)}</td><td>${fmt((Number(i.price) || 0) * (Number(i.qty) || 0))}</td></tr>`).join('');
+  w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="UTF-8"><title>${label ? 'Label' : 'Invoice'} ${esc(o.orderId || '')}</title>
+  <style>body{font-family:sans-serif;padding:${label ? '10px' : '28px'};color:#111}h1{margin:0}table{width:100%;border-collapse:collapse;margin:14px 0}td,th{border:1px solid #ccc;padding:7px;text-align:left}.big{font-size:${label ? '22px' : '17px'};font-weight:700}.cod{border:2px solid #111;padding:10px;text-align:center;font-size:20px;font-weight:800;margin-top:12px}@media print{button{display:none}}</style></head><body>
+  ${label ? `<div class="big">XAVELLE</div><p class="big">${esc(o.name || '')}</p><p class="big">📞 ${esc(o.phone || '')}</p><p>${esc(o.district || '')}<br>${esc(o.address || '')}</p><p>অর্ডার: <b>${esc(o.orderId || '')}</b></p><div class="cod">COD: ${fmt(o.total)}</div>`
+  : `<h1>XAVELLE</h1><p>Elegance in Every Detail</p><h2>ইনভয়েস — ${esc(o.orderId || '')}</h2><p>${esc(o.name || '')} · ${esc(o.phone || '')}<br>${esc(o.district || '')} — ${esc(o.address || '')}<br>${fmtDate(o.createdAt)}</p>
+  <table><tr><th>পণ্য</th><th>পরিমাণ</th><th>দাম</th><th>মোট</th></tr>${items}</table>
+  <p>সাবটোটাল: ${fmt(o.subtotal)}${o.discount ? '<br>ছাড়: −' + fmt(o.discount) : ''}<br>ডেলিভারি: ${fmt(o.delivery)}</p><div class="cod">সর্বমোট: ${fmt(o.total)}</div>`}
+  <button onclick="window.print()" style="margin-top:16px;padding:10px 22px">প্রিন্ট করুন</button>
+  <script>setTimeout(()=>window.print(),400)<\/script></body></html>`);
+  w.document.close();
+}
+
+function openOrderEdit(btn) {
+  const o = orders.find((x) => x.id === btn.dataset.oedit);
+  if (!o) return;
+  if (o.stage === 'cancelled') { toast('বাতিল অর্ডার এডিট করা যাবে না।'); return; }
+  const box = btn.closest('.order-card').querySelector('.order-edit-box');
+  box.hidden = !box.hidden;
+  if (box.hidden) return;
+  box.innerHTML = `<div class="card" style="margin-top:10px">
+    <div class="form-grid">
+      <label>নাম<input class="oe-name" value="${esc(o.name || '')}"></label>
+      <label>ফোন<input class="oe-phone" value="${esc(o.phone || '')}"></label>
+      <label>জেলা<input class="oe-district" value="${esc(o.district || '')}"></label>
+      <label>ডেলিভারি চার্জ (৳)<input class="oe-delivery" type="number" min="0" value="${Number(o.delivery) || 0}"></label>
+      <label>ছাড় (৳)<input class="oe-discount" type="number" min="0" value="${Number(o.discount) || 0}"></label>
+    </div>
+    <label>ঠিকানা<textarea class="oe-address" rows="2">${esc(o.address || '')}</textarea></label>
+    ${(o.items || []).map((i, ix) => `<div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"><span style="flex:2">${esc(i.name || i.id)}${i.size ? ' (' + esc(i.size) + ')' : ''}</span><label>পরিমাণ <input class="oe-qty" data-ix="${ix}" type="number" min="0" value="${Number(i.qty) || 0}" style="width:80px"></label><label>দাম <input class="oe-price" data-ix="${ix}" type="number" min="0" value="${Number(i.price) || 0}" style="width:110px"></label></div>`).join('')}
+    <p class="muted small">পরিমাণ বদলালে স্টকও হিসাবমতো বদলাবে। পরিমাণ ০ দিলে আইটেম বাদ যাবে।</p>
+    <button type="button" class="btn btn-sm oe-save">এডিট সেভ করুন</button>
+  </div>`;
+  box.querySelector('.oe-save').onclick = async () => {
+    const oldItems = o.items || [];
+    const newItems = oldItems.map((i, ix) => ({ ...i, qty: Number(box.querySelector(`.oe-qty[data-ix="${ix}"]`).value) || 0, price: Number(box.querySelector(`.oe-price[data-ix="${ix}"]`).value) || 0 })).filter((i) => i.qty > 0);
+    if (!newItems.length) { toast('কমপক্ষে ১টি আইটেম থাকতে হবে।'); return; }
+    const subtotal = newItems.reduce((s, i) => s + i.price * i.qty, 0);
+    const discount = Number(box.querySelector('.oe-discount').value) || 0;
+    const delivery = Number(box.querySelector('.oe-delivery').value) || 0;
+    const fields = {
+      name: box.querySelector('.oe-name').value.trim(), phone: box.querySelector('.oe-phone').value.trim(),
+      district: box.querySelector('.oe-district').value.trim(), address: box.querySelector('.oe-address').value.trim(),
+      items: newItems, subtotal, discount, delivery, total: Math.max(0, subtotal - discount + delivery),
+    };
+    if (!fields.name || !fields.phone) { toast('নাম ও ফোন দিন।'); return; }
+    const r = await updateOrderFields(o.id, fields);
+    if (!r.ok) { toast('এডিট ব্যর্থ: ' + (r.error || 'শুধু মালিক/ম্যানেজার এডিট করতে পারে')); return; }
+    /* স্টক সমন্বয়: পরিমাণ বাড়লে কমাও, কমলে ফেরত দাও */
+    try {
+      for (let ix = 0; ix < oldItems.length; ix++) {
+        const diff = (newItems.find((n) => n.id === oldItems[ix].id && n.size === oldItems[ix].size)?.qty || 0) - (Number(oldItems[ix].qty) || 0);
+        if (diff > 0) await decrementStock([{ ...oldItems[ix], qty: diff }]);
+        else if (diff < 0) await restoreStock([{ ...oldItems[ix], qty: -diff }]);
+      }
+    } catch (e) { console.warn('stock adjust skipped', e); }
+    if (o.orderId) updateOrderMirror(o.orderId, { items: newItems.map((i) => ({ name: i.name || i.id, qty: i.qty, size: i.size || '', price: i.price || 0 })), subtotal, discount, delivery, total: fields.total, district: fields.district }).catch(() => {});
+    Object.assign(o, fields);
+    toast('অর্ডার এডিট হয়েছে।');
+    renderOrders(); renderDashboard();
+  };
 }
 async function loadOrders() {
   const r = await fetchOrders();
@@ -718,7 +870,7 @@ async function loadOrders() {
   else { orders = []; if (!r.demo) toast('অর্ডার লোড ব্যর্থ: ' + (r.error || '')); }
   renderOrders();
   renderDashboard();
-  const pend = orders.filter((o) => o.stage === 'pending').length;
+  const pend = realOrders().filter((o) => o.stage === 'pending').length;
   $('#ordersBadge').hidden = !pend;
   $('#ordersBadge').textContent = pend;
 }
@@ -740,13 +892,41 @@ function renderOrders() {
   const q = ($('#orderSearch').value || '').trim().toLowerCase();
   const st = $('#orderFilter').value;
   const dv = ($('#orderDate') && $('#orderDate').value) || '';
-  const list = orders.filter((o) =>
+  renderIncomplete();
+  const list = realOrders().filter((o) =>
     (!st || o.stage === st) &&
     (!dv || orderDhakaDate(o) === dv) &&
     (!q || ((o.name || '') + ' ' + (o.phone || '') + ' ' + (o.orderId || '')).toLowerCase().includes(q)),
   );
   $('#orderList').innerHTML = list.map(orderCard).join('') || '<p class="muted">কোনো অর্ডার পাওয়া যায়নি।</p>';
   bindOrderCards($('#orderList'));
+}
+
+function renderIncomplete() {
+  const box = $('#incompleteBox'); if (!box) return;
+  const inc = orders.filter((o) => isIncomplete(o) && o.stage !== 'cancelled');
+  if (!inc.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="card" style="margin-bottom:14px;border:1px solid #f59e0b">
+    <h3>⚠️ ইনকমপ্লিট অর্ডার (${inc.length}) — অর্ডার শেষ করেনি, কল করে ফেরান</h3>
+    ${inc.map((o) => {
+      const ph = String(o.phone || '').replace(/[^0-9]/g, '');
+      const wa = ph.startsWith('880') ? ph : '88' + ph;
+      const later = realOrders().some((x) => x.phone === o.phone);
+      return `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)">
+        <span><b>${esc(o.name || '')}</b> · ${esc(o.phone || '')} · ${fmt(o.total)}<br>
+        <span class="muted small">${(o.items || []).map((i) => esc(i.name || i.id) + ' × ' + (Number(i.qty) || 0)).join(', ')} · ${fmtDate(o.createdAt)}${later ? ' · ✅ পরে অর্ডার করেছে' : ''}</span></span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap">
+          <a class="btn btn-outline btn-sm" href="tel:${esc(ph)}">📞 কল</a>
+          <a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="https://wa.me/${esc(wa)}?text=${encodeURIComponent('আসসালামু আলাইকুম! XAVELLE থেকে বলছি — আপনার অর্ডারটি সম্পূর্ণ হয়নি, সাহায্য লাগবে কি?')}">WhatsApp</a>
+          <button type="button" class="btn btn-outline btn-sm" data-incdone="${esc(o.id)}">বাদ দিন</button>
+        </span></div>`;
+    }).join('')}
+  </div>`;
+  $$('#incompleteBox [data-incdone]').forEach((b) => b.onclick = async () => {
+    const r = await updateOrderStatus(b.dataset.incdone, 'cancelled');
+    if (r.ok) { const o = orders.find((x) => x.id === b.dataset.incdone); if (o) o.stage = 'cancelled'; renderOrders(); }
+    else toast('ব্যর্থ: ' + (r.error || ''));
+  });
 }
 
 /* ================= REVIEWS ================= */
@@ -1035,6 +1215,7 @@ function renderSettings() {
   const soc = settings.social || {};
   v('#sfFb', soc.facebook); v('#sfIg', soc.instagram); v('#sfYt', soc.youtube);
   v('#sfImgbb', settings.imgbbKey);
+  const tg = settings.telegram || {}; v('#sfTgToken', tg.token); v('#sfTgChat', tg.chatId); const tgOn = $('#sfTgOn'); if (tgOn) tgOn.checked = !!tg.on;
   const logoSrc = (settings.logo || '').trim() || 'logo.jpg?v=20261018c';
   const lp = $('#sfLogoPreview'); if (lp) lp.src = logoSrc;
   $$('.site-logo-img').forEach((im) => { im.src = logoSrc; });
@@ -1177,6 +1358,7 @@ async function saveSettingsForm() {
       youtube: $('#sfYt').value.trim(),
     },
     imgbbKey: $('#sfImgbb').value.trim(),
+    telegram: { token: ($('#sfTgToken') || {}).value?.trim() || '', chatId: ($('#sfTgChat') || {}).value?.trim() || '', on: !!($('#sfTgOn') || {}).checked },
     logo: (settings && settings.logo) || '',
     heroBanners: (settings && settings.heroBanners) || [],
     story: {
@@ -1447,6 +1629,16 @@ document.addEventListener('DOMContentLoaded', () => {
   const odaEl = $('#orderDateAll');
   if (odaEl) odaEl.addEventListener('click', () => { if (odEl) odEl.value = ''; renderOrders(); });
   $('#settingsSave').addEventListener('click', saveSettingsForm);
+  const tgTest = $('#sfTgTest');
+  if (tgTest) tgTest.addEventListener('click', async () => {
+    const token = ($('#sfTgToken') || {}).value?.trim(), chatId = ($('#sfTgChat') || {}).value?.trim();
+    if (!token || !chatId) { toast('আগে Bot Token ও Chat ID দিন।'); return; }
+    try {
+      const r = await fetch('https://api.telegram.org/bot' + token + '/sendMessage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, text: '✅ XAVELLE Telegram অ্যালার্ট টেস্ট সফল!' }) });
+      const d = await r.json();
+      toast(d && d.ok ? 'টেস্ট মেসেজ গেছে ✓' : 'ব্যর্থ: ' + ((d && d.description) || 'token/chat ID চেক করুন'));
+    } catch { toast('ব্যর্থ — ইন্টারনেট/token চেক করুন।'); }
+  });
   bindBannerAdd();
   bindLogoUpload();
   $('#settingsInitBtn').addEventListener('click', async () => {

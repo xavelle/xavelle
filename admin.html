@@ -70,6 +70,7 @@
     <!-- DASHBOARD -->
     <section id="tab-dashboard" class="tab-page">
       <div class="stat-grid" id="statGrid"></div>
+      <div id="accountsBox"></div>
       <h3>সাম্প্রতিক অর্ডার</h3>
       <div id="recentOrders" class="order-list"></div>
     </section>
@@ -110,6 +111,7 @@
           <label>মেইন ক্যাটাগরি *<select id="pfMain"></select></label>
           <label>সাব-ক্যাটাগরি *<select id="pfSub"></select></label>
           <label>দাম (৳) *<input id="pfPrice" type="number" min="0" required></label>
+          <label>কেনা দাম (৳) <span class="muted small">(শুধু মালিক দেখবে, ওয়েবসাইটে যাবে না)</span><input id="pfCost" type="number" min="0" placeholder="যেমন 2200"></label>
           <label>আগের দাম (৳)<input id="pfOldPrice" type="number" min="0" placeholder="ছাড় না থাকলে খালি"></label>
           <label>% ছাড়<input id="pfPct" type="number" min="0" max="90" placeholder="যেমন 50"></label>
           <div><label style="display:block;margin-bottom:6px">ট্যাগ <span class="muted small">(একাধিক টিক দেওয়া যাবে)</span></label>
@@ -180,6 +182,7 @@
         <input type="date" id="orderDate" class="search" style="max-width:190px" title="তারিখ অনুযায়ী অর্ডার">
         <button type="button" class="btn btn-outline btn-sm" id="orderDateAll">সব তারিখ</button>
       </div>
+      <div id="incompleteBox"></div>
       <div id="orderList" class="order-list"></div>
     </section>
 
@@ -390,6 +393,13 @@
           <input type="file" id="sfLogoFile" accept="image/*" hidden>
           <span class="muted small">আপলোড করে নিচের "সেভ করুন" চাপলেই ওয়েবসাইটে নতুন লোগো দেখাবে।</span>
         </div>
+        <h3>Telegram অর্ডার অ্যালার্ট</h3>
+        <div class="form-grid">
+          <label>Bot Token<input id="sfTgToken" placeholder="BotFather থেকে পাওয়া token"></label>
+          <label>Chat ID<input id="sfTgChat" placeholder="যেমন 123456789"></label>
+          <label style="display:flex;align-items:center;gap:8px"><input id="sfTgOn" type="checkbox" style="width:auto"> অ্যালার্ট চালু</label>
+        </div>
+        <p class="muted small">⚠️ শুধু অ্যালার্টের জন্য আলাদা bot বানান (@BotFather)। Token সেটিংসে থাকে — অন্য কাজে ব্যবহার করা bot-এর token দেবেন না। <button type="button" class="btn btn-outline btn-sm" id="sfTgTest">টেস্ট মেসেজ পাঠান</button></p>
         <h3>ছবি আপলোড</h3>
         <div class="form-grid">
           <label>ImgBB API Key <span class="muted small">(imgbb.com → ফ্রি, গ্যালারি আপলোডের জন্য)</span><input id="sfImgbb" placeholder="API key পেস্ট করুন"></label>
@@ -425,6 +435,6 @@
 <script src="data.js?v=20261202a"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="admin-import.js?v=20261120a"></script>
-<script type="module" src="admin.js?v=20261202a"></script>
+<script type="module" src="admin.js?v=20261223a"></script>
 </body>
 </html>

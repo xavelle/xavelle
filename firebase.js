@@ -396,6 +396,66 @@ export async function fetchOrder(orderId, phone) {
 }
 
 /* Admin: সব অর্ডার, নতুন আগে */
+
+/* ইনকমপ্লিট অর্ডার: orders collection-এই সেভ (note-এ মার্কার), mirror/stock নেই */
+export async function saveIncompleteOrder(order) {
+  const f = await fb(); if (!f) return null;
+  try {
+    const ref = await f.fFns.addDoc(f.fFns.collection(f.db, C.orders), { ...order, createdAt: f.fFns.serverTimestamp() });
+    return ref.id;
+  } catch (e) { console.warn('[XAVELLE] incomplete save failed:', e); return null; }
+}
+/* অর্ডার এডিট (admin/orderFull) */
+export async function updateOrderFields(docId, fields) {
+  const f = await fb(); if (!f) return { ok: false, demo: true };
+  try { await f.fFns.updateDoc(f.fFns.doc(f.db, C.orders, docId), { ...fields, updatedAt: f.fFns.serverTimestamp() }); return { ok: true }; }
+  catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+}
+export async function updateOrderMirror(orderId, fields) {
+  const f = await fb(); if (!f || !orderId) return { ok: false };
+  try { await f.fFns.updateDoc(f.fFns.doc(f.db, C.orderStatus, String(orderId)), { ...fields, updatedAt: f.fFns.serverTimestamp() }); return { ok: true }; }
+  catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+}
+/* স্টক ফেরত (অর্ডার এডিটে পরিমাণ কমালে) — decrementStock-এর উল্টো */
+export async function restoreStock(items) {
+  const f = await fb(); if (!f) return false;
+  try {
+    await f.fFns.runTransaction(f.db, async (tx) => {
+      const jobs = [];
+      for (const it of items || []) {
+        if (!it || it.combo || it.comboId) continue;
+        const ref = f.fFns.doc(f.db, C.products, it.id);
+        const snap = await tx.get(ref);
+        if (snap.exists()) jobs.push({ ref, p: snap.data(), it });
+      }
+      for (const { ref, p, it } of jobs) {
+        const q = Math.max(1, Number(it.qty) || 1);
+        if (it.size && p.sizeStock && typeof p.sizeStock === 'object' && p.sizeStock[it.size] !== undefined) {
+          tx.update(ref, { [`sizeStock.${it.size}`]: (Number(p.sizeStock[it.size]) || 0) + q });
+        } else if (p.stock !== undefined && p.stock !== null) {
+          tx.update(ref, { stock: (Number(p.stock) || 0) + q });
+        }
+      }
+    });
+    return true;
+  } catch (e) { console.warn('[XAVELLE] restoreStock failed:', e); return false; }
+}
+/* মালিকের প্রাইভেট ডেটা (কেনা দাম/খরচ) — staff/{ownerUid} ডকে, পাবলিক settings/products-এ নয় */
+export async function fetchOwnerPrivate() {
+  try {
+    const f = await fb(); if (!f) return null;
+    const snap = await f.fFns.getDoc(f.fFns.doc(f.db, C.staff, OWNER_UID));
+    return snap.exists() ? (snap.data().xvPrivate || {}) : {};
+  } catch (e) { console.warn('[XAVELLE] fetchOwnerPrivate failed:', e); return null; }
+}
+export async function saveOwnerPrivate(data) {
+  const f = await fb(); if (!f) return { ok: false, demo: true };
+  try {
+    await f.fFns.setDoc(f.fFns.doc(f.db, C.staff, OWNER_UID), { xvPrivate: data, updatedAt: f.fFns.serverTimestamp() }, { merge: true });
+    return { ok: true };
+  } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+}
+
 export async function fetchOrders() {
   const f = await fb();
   if (!f) return { ok: false, demo: true };
