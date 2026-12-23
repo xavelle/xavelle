@@ -312,6 +312,8 @@ const I18N = {
   trDispatch: { bn: 'ডিসপ্যাচ তারিখ:', en: 'Dispatch date:' },
   trCourierHint: { bn: 'কুরিয়ারের ওয়েবসাইটে এই ট্র্যাকিং নম্বর দিয়ে আরও বিস্তারিত দেখতে পারবেন।', en: 'You can track more details with this tracking number on the courier website.' },
   trItems: { bn: 'পণ্য:', en: 'Items:' },
+  trDeliveryMan: { bn: 'ডেলিভারি ম্যান:', en: 'Delivery man:' },
+  trCall: { bn: '📞 কল করুন', en: '📞 Call' },
   /* wishlist */
   wishT: { bn: 'আমার উইশলিস্ট', en: 'My Wishlist' },
   wishEmpty: { bn: 'উইশলিস্ট খালি', en: 'Wishlist is empty' },
@@ -1431,6 +1433,12 @@ function stageLabel(key) {
   return LANG === 'bn' ? s.bn : s.en;
 }
 
+function deliveryManBox(o) {
+  if (!o || (!o.deliveryManName && !o.deliveryManPhone)) return '';
+  const tel = String(o.deliveryManPhone || '').replace(/[^+0-9]/g, '');
+  return `<div class="courier-box" style="margin-top:10px"><b>🛵 ${t('trDeliveryMan')} ${esc(o.deliveryManName || '')}</b>${o.deliveryManPhone ? `<br>📞 <b>${esc(o.deliveryManPhone)}</b>` : ''}${tel ? `<br><a class="btn btn-sm" style="margin-top:8px" href="tel:${esc(tel)}">${t('trCall')}</a>` : ''}</div>`;
+}
+
 function renderTrackResult(o) {
   const el = $('#trResult');
   if (!o) { el.innerHTML = `<div class="empty"><h3>${t('trNotFound')}</h3><p>${t('trNotFoundP')}</p></div>`; return; }
@@ -1446,6 +1454,7 @@ function renderTrackResult(o) {
     ${cancelled ? `<p style="color:var(--red); font-weight:700; margin-top:10px">${t('trCancelled')}${o.cancelReason ? ' ' + t('trReason') + ' ' + esc(o.cancelReason) : ''}</p>` :
     `<div class="timeline">${visible.map((s) => { const si = STAGES.findIndex((x) => x.key === s.key); const cls = si < idx ? 'done' : (si === idx ? 'current' : ''); return `<div class="tl-step ${cls}"><b>${stageLabel(s.key)}</b><span>${si <= idx ? t('trDone') : t('trPending')}</span></div>`; }).join('')}</div>`}
     ${o.courier ? `<div class="courier-box"><b>${t('trCourier')} ${esc(o.courier)}</b><br>${t('trTracking')} <b>${esc(o.trackingNumber || '-')}</b>${o.dispatchDate ? `<br>${t('trDispatch')} ${esc(o.dispatchDate)}` : ''}<br><span style="font-size:13px">${t('trCourierHint')}</span></div>` : ''}
+    ${deliveryManBox(o)}
     <div style="margin-top:10px"><b>${t('trItems')}</b>${(o.items || []).map((i) => `<div class="tot-row"><span>${esc(i.name)} × ${i.qty}${i.size ? ' ' + t('sizeInParen', { s: i.size }) : ''}</span><b>${fmt(i.price * i.qty)}</b></div>`).join('')}</div>
   </div>`;
 }
@@ -1511,6 +1520,7 @@ function renderMirrorOrder(m) {
       orderId: m.orderId, stage: m.status || 'pending', paid: !!m.paid, pay: m.pay || '',
       total: m.total || 0, district: m.district || '', items: m.items || [],
       courier: m.courier || '', trackingNumber: m.trackingNumber || '', dispatchDate: m.dispatchDate || '',
+      deliveryManName: m.deliveryManName || '', deliveryManPhone: m.deliveryManPhone || '',
       createdAt: m.createdAtISO || '',
     });
     return;
@@ -1525,6 +1535,7 @@ function renderMirrorOrder(m) {
     <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px"><b>${t('osIdLbl')} ${esc(s.orderId)}</b><span class="status-pill ${cancelled ? 'cancelled' : (stage === 'delivered' ? 'delivered' : '')}">${stageLabel(stage)}</span></div>
     <p style="margin-top:6px"><span class="status-pill ${s.paid ? 'delivered' : ''}">${s.paid ? t('payVerified') : t('payPending')}</span></p>
     ${cancelled ? '' : `<div class="timeline">${visible.map((x) => { const si = STAGES.findIndex((y) => y.key === x.key); const cls = si < idx ? 'done' : (si === idx ? 'current' : ''); return `<div class="tl-step ${cls}"><b>${stageLabel(x.key)}</b><span>${si <= idx ? t('trDone') : t('trPending')}</span></div>`; }).join('')}</div>`}
+    ${deliveryManBox(s)}
   </div>`;
 }
 

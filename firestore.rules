@@ -165,7 +165,7 @@ service cloud.firestore {
     match /orderStatus/{id} {
       allow read: if true;
       allow create: if orderFull() || hasTab('orders') || validStatusCreate(id);
-      allow update: if orderFull() || (hasTab('orders') && onlyKeys(['orderId', 'stage', 'status', 'paid', 'updatedAt']));
+      allow update: if orderFull() || (hasTab('orders') && onlyKeys(['orderId', 'stage', 'status', 'paid', 'updatedAt', 'deliveryManName', 'deliveryManPhone']));
       allow delete: if false;
     }
 

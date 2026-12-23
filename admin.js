@@ -726,6 +726,7 @@ function orderCard(o) {
         <span>${esc(o.district || '')} — ${esc(o.address || '')}</span>
         <span>পেমেন্ট: ${pay}${o.trxId ? ' · TrxID: <b>' + esc(o.trxId) + '</b>' : ''}${o.senderNumber ? ' · নম্বর: <b>' + esc(o.senderNumber) + '</b>' : ''}</span>
         <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:600"><input type="checkbox" data-paid="${esc(o.id)}" data-orderid="${esc(o.orderId || '')}" ${o.paid ? 'checked' : ''} style="width:18px; height:18px; accent-color:#16a34a"> পেমেন্ট ভেরিফাইড</label>
+        ${o.deliveryManName || o.deliveryManPhone ? `<span>🛵 ডেলিভারি ম্যান: ${esc(o.deliveryManName || '')}${o.deliveryManPhone ? ' · 📞 ' + esc(o.deliveryManPhone) : ''}</span>` : ''}
         <span>${fmtDate(o.createdAt)}</span>
       </div>
       <div class="order-items">${items}</div>
@@ -806,7 +807,7 @@ function printOrderDoc(o, label) {
   const items = (o.items || []).map((i) => `<tr><td>${esc(i.name || i.id)}${i.size ? ' (' + esc(i.size) + ')' : ''}</td><td>${Number(i.qty) || 0}</td><td>${fmt(i.price)}</td><td>${fmt((Number(i.price) || 0) * (Number(i.qty) || 0))}</td></tr>`).join('');
   w.document.write(`<!DOCTYPE html><html lang="bn"><head><meta charset="UTF-8"><title>${label ? 'Label' : 'Invoice'} ${esc(o.orderId || '')}</title>
   <style>body{font-family:sans-serif;padding:${label ? '10px' : '28px'};color:#111}h1{margin:0}table{width:100%;border-collapse:collapse;margin:14px 0}td,th{border:1px solid #ccc;padding:7px;text-align:left}.big{font-size:${label ? '22px' : '17px'};font-weight:700}.cod{border:2px solid #111;padding:10px;text-align:center;font-size:20px;font-weight:800;margin-top:12px}@media print{button{display:none}}</style></head><body>
-  ${label ? `<div class="big">XAVELLE</div><p class="big">${esc(o.name || '')}</p><p class="big">📞 ${esc(o.phone || '')}</p><p>${esc(o.district || '')}<br>${esc(o.address || '')}</p><p>অর্ডার: <b>${esc(o.orderId || '')}</b></p><div class="cod">COD: ${fmt(o.total)}</div>`
+  ${label ? `<div class="big">XAVELLE</div><p class="big">${esc(o.name || '')}</p><p class="big">📞 ${esc(o.phone || '')}</p><p>${esc(o.district || '')}<br>${esc(o.address || '')}</p><p>অর্ডার: <b>${esc(o.orderId || '')}</b></p>${o.deliveryManName || o.deliveryManPhone ? `<p>ডেলিভারি ম্যান: ${esc(o.deliveryManName || '')}${o.deliveryManPhone ? ' · ' + esc(o.deliveryManPhone) : ''}</p>` : ''}<div class="cod">COD: ${fmt(o.total)}</div>`
   : `<h1>XAVELLE</h1><p>Elegance in Every Detail</p><h2>ইনভয়েস — ${esc(o.orderId || '')}</h2><p>${esc(o.name || '')} · ${esc(o.phone || '')}<br>${esc(o.district || '')} — ${esc(o.address || '')}<br>${fmtDate(o.createdAt)}</p>
   <table><tr><th>পণ্য</th><th>পরিমাণ</th><th>দাম</th><th>মোট</th></tr>${items}</table>
   <p>সাবটোটাল: ${fmt(o.subtotal)}${o.discount ? '<br>ছাড়: −' + fmt(o.discount) : ''}<br>ডেলিভারি: ${fmt(o.delivery)}</p><div class="cod">সর্বমোট: ${fmt(o.total)}</div>`}
@@ -829,6 +830,8 @@ function openOrderEdit(btn) {
       <label>জেলা<input class="oe-district" value="${esc(o.district || '')}"></label>
       <label>ডেলিভারি চার্জ (৳)<input class="oe-delivery" type="number" min="0" value="${Number(o.delivery) || 0}"></label>
       <label>ছাড় (৳)<input class="oe-discount" type="number" min="0" value="${Number(o.discount) || 0}"></label>
+      <label>ডেলিভারি ম্যানের নাম<input class="oe-dm-name" value="${esc(o.deliveryManName || '')}" placeholder="যেমন: রফিক"></label>
+      <label>ডেলিভারি ম্যানের মোবাইল<input class="oe-dm-phone" type="tel" value="${esc(o.deliveryManPhone || '')}" placeholder="01XXXXXXXXX"></label>
     </div>
     <label>ঠিকানা<textarea class="oe-address" rows="2">${esc(o.address || '')}</textarea></label>
     ${(o.items || []).map((i, ix) => `<div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"><span style="flex:2">${esc(i.name || i.id)}${i.size ? ' (' + esc(i.size) + ')' : ''}</span><label>পরিমাণ <input class="oe-qty" data-ix="${ix}" type="number" min="0" value="${Number(i.qty) || 0}" style="width:80px"></label><label>দাম <input class="oe-price" data-ix="${ix}" type="number" min="0" value="${Number(i.price) || 0}" style="width:110px"></label></div>`).join('')}
@@ -846,6 +849,8 @@ function openOrderEdit(btn) {
       name: box.querySelector('.oe-name').value.trim(), phone: box.querySelector('.oe-phone').value.trim(),
       district: box.querySelector('.oe-district').value.trim(), address: box.querySelector('.oe-address').value.trim(),
       items: newItems, subtotal, discount, delivery, total: Math.max(0, subtotal - discount + delivery),
+      deliveryManName: box.querySelector('.oe-dm-name').value.trim(),
+      deliveryManPhone: box.querySelector('.oe-dm-phone').value.trim(),
     };
     if (!fields.name || !fields.phone) { toast('নাম ও ফোন দিন।'); return; }
     const r = await updateOrderFields(o.id, fields);
@@ -858,7 +863,7 @@ function openOrderEdit(btn) {
         else if (diff < 0) await restoreStock([{ ...oldItems[ix], qty: -diff }]);
       }
     } catch (e) { console.warn('stock adjust skipped', e); }
-    if (o.orderId) updateOrderMirror(o.orderId, { items: newItems.map((i) => ({ name: i.name || i.id, qty: i.qty, size: i.size || '', price: i.price || 0 })), subtotal, discount, delivery, total: fields.total, district: fields.district }).catch(() => {});
+    if (o.orderId) updateOrderMirror(o.orderId, { items: newItems.map((i) => ({ name: i.name || i.id, qty: i.qty, size: i.size || '', price: i.price || 0 })), subtotal, discount, delivery, total: fields.total, district: fields.district, deliveryManName: fields.deliveryManName, deliveryManPhone: fields.deliveryManPhone }).catch(() => {});
     Object.assign(o, fields);
     toast('অর্ডার এডিট হয়েছে।');
     renderOrders(); renderDashboard();
